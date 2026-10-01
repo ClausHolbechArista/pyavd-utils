@@ -11,6 +11,7 @@ use avdschema::Load as _;
 use avdschema::StoreSource;
 use avdschema::generate_markdown_documentation;
 use avdschema::generate_python_models;
+use avdschema::nominal_model_ir_json;
 use avdschema::generate_schema_explorer_rows;
 use pyo3::PyResult;
 use pyo3::exceptions::PyRuntimeError;
@@ -98,6 +99,24 @@ pub(crate) mod _schema_generation {
             ))
         })?;
         Ok(counts)
+    }
+
+    /// Return the occurrence-specific nominal registry used by typed-view artifact renderers.
+    #[pyfunction]
+    pub(crate) fn build_nominal_model_registry(
+        source: PathBuf,
+        schema_name: &str,
+    ) -> PyResult<String> {
+        let store = StoreSource::from_file(Some(&source)).map_err(|err| {
+            PyRuntimeError::new_err(format!(
+                "Error while loading the Schema Store from file: {err}"
+            ))
+        })?;
+        nominal_model_ir_json(&store, schema_name).map_err(|err| {
+            PyRuntimeError::new_err(format!(
+                "Error while building the nominal model registry: {err}"
+            ))
+        })
     }
 
     #[pyfunction]
