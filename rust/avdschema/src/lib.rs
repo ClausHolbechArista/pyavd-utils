@@ -91,6 +91,7 @@ mod views;
 
 pub use self::compiled::ArchivedSchemaId;
 pub use self::compiled::CompileError;
+pub use self::compiled::PrimaryKeyError;
 pub use self::compiled::SchemaDiagnostic;
 pub use self::compiled::SchemaDiagnostics;
 #[cfg(feature = "generation")]
