@@ -1413,7 +1413,7 @@ mod tests {
     };
 
     fn schemas() -> Store {
-        let source = StoreSource::from_json(r#"{"root":{"type":"dict","keys":{"name":{"type":"str"},"items":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"},"enabled":{"type":"bool"}}}}}}}"#).expect("valid source");
+        let source = StoreSource::from_json(r#"{"cv_deploy":{"type":"dict","keys":{"name":{"type":"str"},"items":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"},"enabled":{"type":"bool"}}}}}}}"#).expect("valid source");
         Store::compile(&source).expect("valid store")
     }
 

@@ -15,12 +15,16 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
+use super::traversal::HiddenKeysPolicy;
 use super::traversal::SchemaOccurrence;
-use super::traversal::SchemaRelation;
 use super::traversal::SchemaTraverser;
 use super::traversal::SchemaVisitor;
+use super::traversal::TraversalConfig;
 use super::traversal::TraversalControl;
 use crate::CompileError;
+use crate::SchemaName;
+use crate::SchemaPath;
+use crate::SchemaPathElement;
 use crate::StoreSource;
 use crate::compiled::SchemaId;
 
@@ -55,9 +59,9 @@ pub enum ScalarKind {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum FieldRelation {
     /// Statically named dictionary key.
-    Key(String),
+    Key(crate::SchemaKey),
     /// Dictionary key selected by a dynamic-key schema path.
-    DynamicKey(String),
+    DynamicKey(crate::DynamicKeySource),
     /// Sequence item.
     Item,
 }
@@ -105,8 +109,9 @@ pub struct NominalModel {
     pub id: ModelId,
     /// Collection shape.
     pub kind: ModelKind,
-    /// Absolute source-schema path.
-    pub path: Vec<String>,
+    /// Typed absolute source-schema path, rendered as edge components for artifact generators.
+    #[serde(serialize_with = "serialize_model_path")]
+    pub path: SchemaPath,
     /// Compiled structural node represented by this occurrence.
     pub schema_id: SchemaId,
     /// Ordered primary-key field names whose presence is guaranteed on list items.
@@ -124,8 +129,8 @@ pub struct NominalModel {
 pub struct NominalModelIr {
     /// Root model.
     pub root: ModelId,
-    /// Generated schema roots, including reusable cross-schema model catalogs.
-    pub roots: IndexMap<String, ModelId>,
+    /// Generated roots in requested order: reusable schema catalogs first, then the primary root.
+    pub roots: IndexMap<SchemaName, ModelId>,
     /// Models in depth-first order.
     pub models: Vec<NominalModel>,
     /// Relationships in depth-first order.
@@ -139,7 +144,7 @@ pub struct NominalModelIr {
 /// Build a nominal registry without retaining a second schema graph.
 pub fn build_nominal_model_ir(
     source: &StoreSource,
-    schema_name: &str,
+    schema_name: SchemaName,
 ) -> Result<NominalModelIr, CompileError> {
     build_nominal_model_ir_with_reused_schemas(source, schema_name, &[])
 }
@@ -156,10 +161,10 @@ pub fn build_nominal_model_ir(
 /// consumers must check it before using generated IDs for default or dynamic-key lookup.
 pub fn build_nominal_model_ir_with_reused_schemas(
     source: &StoreSource,
-    schema_name: &str,
-    reused_schema_names: &[String],
+    schema_name: SchemaName,
+    reused_schema_names: &[SchemaName],
 ) -> Result<NominalModelIr, CompileError> {
-    if reused_schema_names.iter().any(|name| name == schema_name) {
+    if reused_schema_names.contains(&schema_name) {
         return Err(CompileError::Archive(format!(
             "primary schema '{schema_name}' cannot also be a reused schema"
         )));
@@ -175,11 +180,11 @@ pub fn build_nominal_model_ir_with_reused_schemas(
     let compiled = crate::compiled::CompiledStore::compile(source)?;
     let mut roots = IndexMap::new();
     for reused_schema_name in reused_schema_names {
-        let root = builder.traverse(source, &compiled, reused_schema_name, false)?;
-        roots.insert(reused_schema_name.clone(), root);
+        let root = builder.traverse(source, &compiled, *reused_schema_name, false)?;
+        roots.insert(*reused_schema_name, root);
     }
     let root = builder.traverse(source, &compiled, schema_name, true)?;
-    roots.insert(schema_name.to_owned(), root);
+    roots.insert(schema_name, root);
     let schema_hash = *blake3::hash(&compiled.to_bytes()?).as_bytes();
     Ok(builder.finish(root, roots, schema_hash))
 }
@@ -187,7 +192,7 @@ pub fn build_nominal_model_ir_with_reused_schemas(
 /// Serialize a nominal registry for an external artifact renderer.
 pub fn nominal_model_ir_json(
     source: &StoreSource,
-    schema_name: &str,
+    schema_name: SchemaName,
 ) -> Result<String, CompileError> {
     let registry = build_nominal_model_ir(source, schema_name)?;
     serde_json::to_string_pretty(&registry)
@@ -197,8 +202,8 @@ pub fn nominal_model_ir_json(
 /// Serialize a nominal registry with reusable cross-schema model catalogs.
 pub fn nominal_model_ir_with_reused_schemas_json(
     source: &StoreSource,
-    schema_name: &str,
-    reused_schema_names: &[String],
+    schema_name: SchemaName,
+    reused_schema_names: &[SchemaName],
 ) -> Result<String, CompileError> {
     let registry =
         build_nominal_model_ir_with_reused_schemas(source, schema_name, reused_schema_names)?;
@@ -212,9 +217,9 @@ struct Builder {
     fields: Vec<NominalField>,
     next_slots: HashMap<ModelId, u32>,
     parents: Vec<Option<ModelId>>,
-    models_by_path: HashMap<Vec<String>, ModelId>,
-    reused_schema_names: HashSet<String>,
-    current_schema_name: String,
+    models_by_path: HashMap<SchemaPath, ModelId>,
+    reused_schema_names: HashSet<SchemaName>,
+    current_schema_name: Option<SchemaName>,
     reuse_references: bool,
 }
 
@@ -226,7 +231,7 @@ impl SchemaVisitor for Builder {
         occurrence: &SchemaOccurrence<'_>,
     ) -> Result<TraversalControl, Self::Error> {
         let parent = self.parents.last().copied().flatten();
-        if occurrence.relation() != SchemaRelation::Root
+        if occurrence.relation().is_some()
             && occurrence
                 .common()
                 .deprecation
@@ -241,18 +246,15 @@ impl SchemaVisitor for Builder {
             .then(|| {
                 reusable_model_reference(
                     occurrence,
-                    &self.current_schema_name,
+                    self.current_schema_name,
                     &self.reused_schema_names,
                 )
             })
             .flatten()
-            .map(reference_path)
-            .transpose()?
             .map(|path| {
-                self.models_by_path.get(&path).copied().ok_or_else(|| {
+                self.models_by_path.get(path).copied().ok_or_else(|| {
                     CompileError::Archive(format!(
-                        "reusable schema model '{}' was not generated before use",
-                        path.join("/")
+                        "reusable schema model '{path}' was not generated before use"
                     ))
                 })
             })
@@ -266,14 +268,14 @@ impl SchemaVisitor for Builder {
             self.models.push(NominalModel {
                 id,
                 kind,
-                path: occurrence.path().to_vec(),
+                path: occurrence.path().clone(),
                 schema_id: occurrence.schema_id(),
                 primary_key_fields: primary_key_fields(occurrence),
                 indexed: occurrence.list().is_some_and(|list| {
                     list.primary_key.is_some() && !list.allow_duplicate_primary_key
                 }),
             });
-            self.models_by_path.insert(occurrence.path().to_vec(), id);
+            self.models_by_path.insert(occurrence.path().clone(), id);
             Some(id)
         } else {
             None
@@ -331,9 +333,9 @@ impl SchemaVisitor for Builder {
 }
 
 impl Builder {
-    fn new(reused_schema_names: &[String]) -> Self {
+    fn new(reused_schema_names: &[SchemaName]) -> Self {
         Self {
-            reused_schema_names: reused_schema_names.iter().cloned().collect(),
+            reused_schema_names: reused_schema_names.iter().copied().collect(),
             ..Self::default()
         }
     }
@@ -342,19 +344,25 @@ impl Builder {
         &mut self,
         source: &StoreSource,
         compiled: &crate::compiled::CompiledStore,
-        schema_name: &str,
+        schema_name: SchemaName,
         reuse_references: bool,
     ) -> Result<ModelId, CompileError> {
-        schema_name.clone_into(&mut self.current_schema_name);
+        self.current_schema_name = Some(schema_name);
         self.reuse_references = reuse_references;
         let traverser = SchemaTraverser::with_compiled(
             source,
             schema_name,
             std::borrow::Cow::Borrowed(compiled),
         )?;
-        traverser.traverse(self)?;
+        traverser.traverse(
+            self,
+            TraversalConfig {
+                hidden_keys: HiddenKeysPolicy::Expand,
+                include_removed: false,
+            },
+        )?;
         self.models_by_path
-            .get(&vec![schema_name.to_owned()])
+            .get(&SchemaPath::root(schema_name))
             .copied()
             .ok_or_else(|| {
                 CompileError::Archive(format!(
@@ -366,7 +374,7 @@ impl Builder {
     fn finish(
         self,
         root: ModelId,
-        roots: IndexMap<String, ModelId>,
+        roots: IndexMap<SchemaName, ModelId>,
         schema_hash: [u8; 32],
     ) -> NominalModelIr {
         let registry_hash = registry_hash(root, &self.models, &self.fields);
@@ -382,10 +390,10 @@ impl Builder {
 }
 
 fn reusable_model_reference<'a>(
-    occurrence: &'a SchemaOccurrence<'a>,
-    current_schema_name: &str,
-    reused_schema_names: &HashSet<String>,
-) -> Option<&'a str> {
+    occurrence: &'a SchemaOccurrence<'_>,
+    current_schema_name: Option<SchemaName>,
+    reused_schema_names: &HashSet<SchemaName>,
+) -> Option<&'a SchemaPath> {
     let reusable_collection = match occurrence.schema_id() {
         SchemaId::Dict(_) => true,
         SchemaId::List(_) => occurrence
@@ -394,31 +402,41 @@ fn reusable_model_reference<'a>(
         SchemaId::Bool(_) | SchemaId::Int(_) | SchemaId::Str(_) => false,
     };
     reusable_collection.then(|| {
-        occurrence
-            .pure_references()
-            .iter()
-            .copied()
-            .find(|reference| {
-                reference.split_once('#').is_some_and(|(schema_name, _)| {
-                    schema_name != current_schema_name && reused_schema_names.contains(schema_name)
-                }) && !reference.contains("/$defs/")
-            })
+        occurrence.pure_references().find(|reference| {
+            Some(reference.schema_name()) != current_schema_name
+                && reused_schema_names.contains(&reference.schema_name())
+                && !reference
+                    .elements()
+                    .iter()
+                    .any(|element| matches!(element, SchemaPathElement::Definition { .. }))
+        })
     })?
 }
 
-fn reference_path(reference: &str) -> Result<Vec<String>, CompileError> {
-    let (schema_name, path) = reference.split_once('#').ok_or_else(|| {
-        CompileError::Archive(format!(
-            "reusable schema reference '{reference}' is invalid"
-        ))
-    })?;
-    let mut components = vec![schema_name.to_owned()];
-    components.extend(
-        path.split('/')
-            .filter(|component| !component.is_empty())
-            .map(ToOwned::to_owned),
-    );
-    Ok(components)
+/// Render schema edges as components for the Python artifact renderer. Rust planning retains
+/// typed paths; structural labels are introduced only at this serialization boundary.
+fn model_path_components(path: &SchemaPath) -> Vec<String> {
+    let mut parts = vec![path.schema_name().as_str().to_owned()];
+    for element in path.elements() {
+        match element {
+            SchemaPathElement::Key { key } => parts.extend(["keys".to_owned(), key.to_string()]),
+            SchemaPathElement::DynamicKey { source } => {
+                parts.extend(["dynamic_keys".to_owned(), source.path().to_owned()]);
+            }
+            SchemaPathElement::Items => parts.push("items".to_owned()),
+            SchemaPathElement::Definition { name } => {
+                parts.extend(["$defs".to_owned(), name.to_string()]);
+            }
+        }
+    }
+    parts
+}
+
+fn serialize_model_path<S: serde::Serializer>(
+    path: &SchemaPath,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&model_path_components(path), serializer)
 }
 
 fn model_kind(value: &SchemaOccurrence<'_>) -> Option<ModelKind> {
@@ -443,12 +461,12 @@ fn scalar_kind(value: SchemaId) -> Option<ScalarKind> {
         SchemaId::List(_) | SchemaId::Dict(_) => None,
     }
 }
-fn relation(value: SchemaRelation<'_>) -> Option<FieldRelation> {
-    match value {
-        SchemaRelation::Root => None,
-        SchemaRelation::Key(key) => Some(FieldRelation::Key(key.to_owned())),
-        SchemaRelation::DynamicKey(path) => Some(FieldRelation::DynamicKey(path.to_owned())),
-        SchemaRelation::Items => Some(FieldRelation::Item),
+fn relation(value: Option<&SchemaPathElement>) -> Option<FieldRelation> {
+    match value? {
+        SchemaPathElement::Key { key } => Some(FieldRelation::Key(key.clone())),
+        SchemaPathElement::DynamicKey { source } => Some(FieldRelation::DynamicKey(*source)),
+        SchemaPathElement::Items => Some(FieldRelation::Item),
+        SchemaPathElement::Definition { .. } => None,
     }
 }
 fn registry_hash(root: ModelId, models: &[NominalModel], fields: &[NominalField]) -> [u8; 32] {
@@ -462,7 +480,7 @@ fn registry_hash(root: ModelId, models: &[NominalModel], fields: &[NominalField]
         }]);
         hash_schema_id(&mut state, model.schema_id);
         state.update(&[u8::from(model.indexed)]);
-        for part in &model.path {
+        for part in &model_path_components(&model.path) {
             hash_string(&mut state, part);
         }
         state.update(&[0xff]);
@@ -482,11 +500,11 @@ fn registry_hash(root: ModelId, models: &[NominalModel], fields: &[NominalField]
         match &field.relation {
             FieldRelation::Key(key) => {
                 state.update(&[0]);
-                hash_string(&mut state, key);
+                hash_string(&mut state, key.as_str());
             }
             FieldRelation::DynamicKey(path) => {
                 state.update(&[1]);
-                hash_string(&mut state, path);
+                hash_string(&mut state, path.path());
             }
             FieldRelation::Item => {
                 state.update(&[2]);
@@ -544,26 +562,28 @@ mod tests {
         // Each root has a different string default. Independent root compilation would give
         // each string Str(0), silently reading another root's default from the runtime store.
         let source = StoreSource::from_json(
-            r#"{"first":{"type":"dict","keys":{"name":{"type":"str","default":"first"}}},"external":{"type":"dict","keys":{"name":{"type":"str","default":"external"}}},"root":{"type":"dict","keys":{"name":{"type":"str","default":"root"},"shared":{"type":"dict","$ref":"external#"}}}}"#,
+            r#"{"eos_designs_facts_protocol":{"type":"dict","keys":{"name":{"type":"str","default":"eos_designs_facts_protocol"}}},"eos_config":{"type":"dict","keys":{"name":{"type":"str","default":"eos_config"}}},"cv_deploy":{"type":"dict","keys":{"name":{"type":"str","default":"cv_deploy"} ,"shared":{"type":"dict","$ref":"eos_config#"}}}}"#,
         ).expect("valid source");
         let store = crate::Store::compile(&source).expect("combined runtime store");
-        for reused in [vec![], vec!["external".to_owned()]] {
-            let ir = build_nominal_model_ir_with_reused_schemas(&source, "root", &reused)
-                .expect("registry");
+        for reused in [vec![], vec![SchemaName::EosConfig]] {
+            let ir =
+                build_nominal_model_ir_with_reused_schemas(&source, SchemaName::CvDeploy, &reused)
+                    .expect("registry");
             assert_eq!(ir.schema_hash, store.archive_hash());
             for field in ir
                 .fields
                 .iter()
-                .filter(|field| field.relation == FieldRelation::Key("name".to_owned()))
+                .filter(|field| field.relation == FieldRelation::Key("name".parse().unwrap()))
             {
                 let model = ir
                     .models
                     .iter()
                     .find(|model| model.id == field.parent)
                     .expect("parent model");
-                let expected = model.path[0].as_str();
-                let expected = if model.path.last().map(String::as_str) == Some("shared") {
-                    "external"
+                let expected = model.path.schema_name().as_str();
+                let expected = if matches!(model.path.elements().last(), Some(SchemaPathElement::Key { key }) if key.as_str() == "shared")
+                {
+                    "eos_config"
                 } else {
                     expected
                 };
@@ -587,9 +607,9 @@ mod tests {
     #[test]
     fn shared_structures_keep_distinct_occurrence_identity() {
         let source = StoreSource::from_json(
-            r#"{"shared":{"type":"dict","keys":{"name":{"type":"str"}}},"root":{"type":"dict","keys":{"a":{"type":"dict","$ref":"shared#"},"b":{"type":"dict","$ref":"shared#"}}}}"#,
+            r#"{"eos_config":{"type":"dict","keys":{"name":{"type":"str"}}},"cv_deploy":{"type":"dict","keys":{"a":{"type":"dict","$ref":"eos_config#"},"b":{"type":"dict","$ref":"eos_config#"}}}}"#,
         ).expect("valid source");
-        let ir = build_nominal_model_ir(&source, "root").expect("valid registry");
+        let ir = build_nominal_model_ir(&source, SchemaName::CvDeploy).expect("valid registry");
         assert_eq!(ir.models.len(), 3);
         assert_ne!(ir.models[1].id, ir.models[2].id);
         assert_eq!(ir.models[1].schema_id, ir.models[2].schema_id);
@@ -606,31 +626,35 @@ mod tests {
             ]
         );
         assert_ne!(ir.registry_hash, [0; 32]);
-        let repeated = build_nominal_model_ir(&source, "root").expect("valid registry");
+        let repeated =
+            build_nominal_model_ir(&source, SchemaName::CvDeploy).expect("valid registry");
         assert_eq!(ir.registry_hash, repeated.registry_hash);
 
         let changed_source = StoreSource::from_json(
-            r#"{"shared":{"type":"dict","keys":{"name":{"type":"str","required":true}}},"root":{"type":"dict","keys":{"a":{"type":"dict","$ref":"shared#"},"b":{"type":"dict","$ref":"shared#"}}}}"#,
+            r#"{"eos_config":{"type":"dict","keys":{"name":{"type":"str","required":true}}},"cv_deploy":{"type":"dict","keys":{"a":{"type":"dict","$ref":"eos_config#"},"b":{"type":"dict","$ref":"eos_config#"}}}}"#,
         )
         .expect("valid changed source");
-        let changed =
-            build_nominal_model_ir(&changed_source, "root").expect("valid changed registry");
+        let changed = build_nominal_model_ir(&changed_source, SchemaName::CvDeploy)
+            .expect("valid changed registry");
         assert_ne!(ir.registry_hash, changed.registry_hash);
     }
 
     #[test]
     fn pure_cross_schema_references_reuse_generated_models() {
         let source = StoreSource::from_json(
-            r#"{"external":{"type":"dict","keys":{"shared":{"type":"dict","keys":{"name":{"type":"str"}}}}},"root":{"type":"dict","keys":{"value":{"type":"dict","$ref":"external#/keys/shared"}}}}"#,
+            r#"{"eos_config":{"type":"dict","keys":{"shared":{"type":"dict","keys":{"name":{"type":"str"}}}}},"cv_deploy":{"type":"dict","keys":{"value":{"type":"dict","$ref":"eos_config#/keys/shared"}}}}"#,
         )
         .expect("valid source");
-        let ir =
-            build_nominal_model_ir_with_reused_schemas(&source, "root", &["external".to_owned()])
-                .expect("valid registry");
+        let ir = build_nominal_model_ir_with_reused_schemas(
+            &source,
+            SchemaName::CvDeploy,
+            &[SchemaName::EosConfig],
+        )
+        .expect("valid registry");
 
         assert_eq!(ir.models.len(), 3);
         assert_eq!(ir.fields.len(), 3);
-        assert_eq!(ir.roots["external"], ModelId(0));
+        assert_eq!(ir.roots[&SchemaName::EosConfig], ModelId(0));
         assert_eq!(ir.root, ModelId(2));
         assert_eq!(ir.fields[2].target, FieldTarget::Model(ModelId(1)));
     }
@@ -638,10 +662,10 @@ mod tests {
     #[test]
     fn indexed_lists_retain_component_based_primary_key_metadata() {
         let source = StoreSource::from_json(
-            r#"{"root":{"type":"dict","keys":{"indexed":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"}}}},"duplicates":{"type":"list","primary_key":"name","allow_duplicate_primary_key":true,"items":{"type":"dict","keys":{"name":{"type":"str"}}}}}}}"#,
+            r#"{"cv_deploy":{"type":"dict","keys":{"indexed":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"}}}},"duplicates":{"type":"list","primary_key":"name","allow_duplicate_primary_key":true,"items":{"type":"dict","keys":{"name":{"type":"str"}}}}}}}"#,
         )
         .expect("valid source");
-        let ir = build_nominal_model_ir(&source, "root").expect("valid registry");
+        let ir = build_nominal_model_ir(&source, SchemaName::CvDeploy).expect("valid registry");
 
         assert_eq!(ir.models[1].primary_key_fields, ["name"]);
         assert_eq!(ir.models[3].primary_key_fields, ["name"]);
@@ -652,20 +676,23 @@ mod tests {
     #[test]
     fn reused_model_modes_belong_to_relationships() {
         let source = StoreSource::from_json(
-            r#"{"external":{"type":"dict","keys":{"shared":{"type":"dict","keys":{"name":{"type":"str","required":true}}}}},"root":{"type":"dict","keys":{"strict":{"type":"dict","$ref":"external#/keys/shared"},"relaxed":{"type":"dict","$ref":"external#/keys/shared","relaxed_validation":true}}}}"#,
+            r#"{"eos_config":{"type":"dict","keys":{"shared":{"type":"dict","keys":{"name":{"type":"str","required":true}}}}},"cv_deploy":{"type":"dict","keys":{"strict":{"type":"dict","$ref":"eos_config#/keys/shared"},"relaxed":{"type":"dict","$ref":"eos_config#/keys/shared","relaxed_validation":true}}}}"#,
         ).expect("valid source");
-        let ir =
-            build_nominal_model_ir_with_reused_schemas(&source, "root", &["external".to_owned()])
-                .expect("valid registry");
+        let ir = build_nominal_model_ir_with_reused_schemas(
+            &source,
+            SchemaName::CvDeploy,
+            &[SchemaName::EosConfig],
+        )
+        .expect("valid registry");
         let strict = ir
             .fields
             .iter()
-            .find(|field| field.relation == FieldRelation::Key("strict".to_owned()))
+            .find(|field| field.relation == FieldRelation::Key("strict".parse().unwrap()))
             .expect("strict relationship");
         let relaxed = ir
             .fields
             .iter()
-            .find(|field| field.relation == FieldRelation::Key("relaxed".to_owned()))
+            .find(|field| field.relation == FieldRelation::Key("relaxed".parse().unwrap()))
             .expect("relaxed relationship");
         assert_eq!(strict.target, relaxed.target);
         assert!(!strict.relaxed);

@@ -4,9 +4,10 @@
 
 //! Reject declarations whose field contracts or list metadata cannot be interpreted.
 
-use super::expand;
 use quote::quote;
 use syn::parse_quote;
+
+use super::expand;
 
 #[test]
 fn python_feature_gates_only_the_binding_implementation() {

@@ -4,12 +4,24 @@
 
 //! Exercise native descriptors and type ownership against observable Python behavior.
 
-use data_views::{ArchiveModel as _, DataStore, Field, ModelRegistry, RequiredValue, data_view};
-use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyModule};
 use std::sync::Arc;
 
-use crate::{FieldBinding, ModelBinding, PythonModel as _, Target, install_models, wrap_named};
+use data_views::ArchiveModel as _;
+use data_views::DataStore;
+use data_views::Field;
+use data_views::ModelRegistry;
+use data_views::RequiredValue;
+use data_views::data_view;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use pyo3::types::PyModule;
+
+use crate::FieldBinding;
+use crate::ModelBinding;
+use crate::PythonModel as _;
+use crate::Target;
+use crate::install_models;
+use crate::wrap_named;
 
 #[data_view(python(name = "Root"))]
 struct Root<'a, Mode> {

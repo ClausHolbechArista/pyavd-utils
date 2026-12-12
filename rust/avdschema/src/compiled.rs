@@ -474,8 +474,7 @@ impl std::fmt::Display for SchemaDiagnostic {
                 error,
             } => write!(
                 f,
-                "Invalid primary key '{primary_key}' on indexed list '{}': {error}",
-                schema_path
+                "Invalid primary key '{primary_key}' on indexed list '{schema_path}': {error}"
             ),
         }
     }
@@ -1619,7 +1618,7 @@ mod tests {
     #[test]
     fn active_dangling_primary_key_is_rejected_but_removed_tombstone_is_allowed() {
         let invalid = StoreSource::from_json(
-            r#"{"root":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name"}}}}"#,
+            r#"{"cv_deploy":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name"}}}}"#,
         )
         .expect("valid source shape");
         let CompileError::InvalidSchema(diagnostics) =
@@ -1633,11 +1632,11 @@ mod tests {
                 schema_path,
                 primary_key,
                 error: PrimaryKeyError::MissingItems,
-            }) if schema_path == &["root", "keys", "values"] && primary_key == "name"
+            }) if schema_path == &"cv_deploy#/keys/values".parse::<SchemaPath>().unwrap() && primary_key == "name"
         ));
 
         let removed = StoreSource::from_json(
-            r#"{"root":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","deprecation":{"warning":false,"removed":true}}}}}"#,
+            r#"{"cv_deploy":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","deprecation":{"warning":false,"removed":true}}}}}"#,
         )
         .expect("valid removed source shape");
         CompiledStore::compile(&removed).expect("removed tombstone should remain loadable");
@@ -1647,15 +1646,15 @@ mod tests {
     fn invalid_primary_key_target_diagnostics_are_precise() {
         let cases = [
             (
-                r#"{"root":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","items":{"type":"str"}}}}}"#,
+                r#"{"cv_deploy":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","items":{"type":"str"}}}}}"#,
                 PrimaryKeyError::ItemsNotDict { found: "str" },
             ),
             (
-                r#"{"root":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"other":{"type":"str"}}}}}}}"#,
+                r#"{"cv_deploy":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"other":{"type":"str"}}}}}}}"#,
                 PrimaryKeyError::MissingField,
             ),
             (
-                r#"{"root":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"dict"}}}}}}}"#,
+                r#"{"cv_deploy":{"type":"dict","keys":{"values":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"dict"}}}}}}}"#,
                 PrimaryKeyError::FieldNotScalar { found: "dict" },
             ),
         ];

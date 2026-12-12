@@ -4,15 +4,23 @@
 
 //! Observable default/presence semantics and grouped dynamic access over one small schema.
 
-use crate::{install_models, wrap_with_schema};
-use data_views::{ArchiveModel as _, DataStore, Field, ModelRegistry, data_view};
-use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyModule};
 use std::sync::Arc;
+
+use data_views::ArchiveModel as _;
+use data_views::DataStore;
+use data_views::Field;
+use data_views::ModelRegistry;
+use data_views::data_view;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use pyo3::types::PyModule;
+
+use crate::install_models;
+use crate::wrap_with_schema;
 
 // These IDs describe the paired source below, just as generated declarations describe the
 // compiled schema they ship with. The test exercises metadata-driven access, not test hooks.
-#[data_view(python(name = "Fixture", schema = Dict(3)))]
+#[data_view(python(name = "Fixture", schema = Dict(4)))]
 struct Fixture<'a, Mode> {
     #[data_view(schema = Str(0))]
     label: Field<&'a str>,
@@ -28,24 +36,24 @@ struct Fixture<'a, Mode> {
     settings: Field<Settings<'a, Mode>>,
     #[data_view(schema = Dict(1))]
     object: Field<Settings<'a, Mode>>,
-    #[data_view(schema = List(1))]
+    #[data_view(rename = "node_type_keys", schema = List(1))]
     selectors: Field<Selectors<'a, Mode>>,
     #[data_view(schema = Str(1))]
     no_default: Field<&'a str>,
     #[data_view(schema = List(2))]
     entries: Field<Entries<'a, Mode>>,
-    #[data_view(schema = List(3))]
+    #[data_view(rename = "custom_node_type_keys", schema = List(3))]
     other_selectors: Field<Selectors<'a, Mode>>,
-    #[data_view(dynamic = "selectors", python_name = "selectors", schema = Dict(0))]
+    #[data_view(dynamic = "node_type_keys.key", python_name = "selectors", schema = Dict(0))]
     selected: Field<Settings<'a, Mode>>,
-    #[data_view(dynamic = "other_selectors", python_name = "other", schema = Dict(0))]
+    #[data_view(dynamic = "custom_node_type_keys.key", python_name = "other", schema = Dict(0))]
     other: Field<Settings<'a, Mode>>,
 }
 
 #[data_view(indexed_list, primary_key(name), python(name = "Fixture.Entries", schema = List(2), item_name = "Fixture.EntriesItem"))]
 struct Entries<'a, Mode>(Field<Entry<'a, Mode>>);
 
-#[data_view(python(name = "Fixture.EntriesItemBase", schema = Dict(2)))]
+#[data_view(python(name = "Fixture.EntriesItemBase", schema = Dict(3)))]
 struct Entry<'a, Mode> {
     #[data_view(schema = Str(1))]
     name: Field<&'a str>,
@@ -57,7 +65,13 @@ struct Entry<'a, Mode> {
 struct Flags<'a, Mode>(Field<bool>);
 
 #[data_view(list, python(name = "Fixture.Selectors", schema = List(1)))]
-struct Selectors<'a, Mode>(Field<&'a str>);
+struct Selectors<'a, Mode>(Field<Selector<'a, Mode>>);
+
+#[data_view(python(name = "Fixture.SelectorsItemBase", schema = Dict(2)))]
+struct Selector<'a, Mode> {
+    #[data_view(schema = Str(1))]
+    key: Field<&'a str>,
+}
 
 #[data_view(python(name = "Fixture.Settings", schema = Dict(0)))]
 struct Settings<'a, Mode> {
@@ -66,23 +80,30 @@ struct Settings<'a, Mode> {
 }
 
 fn schema() -> PyResult<Arc<avdschema::Store>> {
-    avdschema::Store::from_json(r#"{"fixture":{"type":"dict","keys":{
-        "label":{"type":"str","default":"schema"},
-        "nullable":{"type":"str","default":"schema"},
-        "enabled":{"type":"bool","default":true},
-        "count":{"type":"int","default":7},
-        "flags":{"type":"list","items":{"type":"bool"},"default":[true,false]},
-        "settings":{"type":"dict","keys":{"label":{"type":"str","default":"schema"}}},
-        "object":{"type":"dict","keys":{"label":{"type":"str","default":"schema"}},"default":{"label":"from-object","custom":18446744073709551615}},
-        "selectors":{"type":"list","items":{"type":"str"},"default":["fabric","null_payload","absent"]},
-        "no_default":{"type":"str"},
-        "entries":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"},"label":{"type":"str","default":"schema"}}},"default":[{"name":"first"},{"name":"second","label":"supplied"}]},
-        "other_selectors":{"type":"list","items":{"type":"str"}}
-    },"dynamic_keys":{
-        "selectors":{"type":"dict","keys":{"label":{"type":"str","default":"schema"}}},
-        "other_selectors":{"type":"dict","keys":{"label":{"type":"str","default":"schema"}}}
-    }}}"#)
-        .map(Arc::new).map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
+    avdschema::Store::from_json(
+        r#"{
+    "avd_design": {
+        "type": "dict",
+        "keys": {
+            "label": {"type":"str","default":"schema"},
+            "nullable": {"type":"str","default":"schema"},
+            "enabled": {"type":"bool","default":true},
+            "count": {"type":"int","default":7},
+            "flags": {"type":"list","items":{"type":"bool"},"default":[true,false]},
+            "settings": {"type":"dict","keys":{"label":{"type":"str","default":"schema"}}},
+            "object": {"type":"dict","keys":{"label":{"type":"str","default":"schema"}},"default":{"label":"from-object","custom":18446744073709551615}},
+            "node_type_keys": {"type":"list","items":{"type":"dict","keys":{"key":{"type":"str"}}},"default":[{"key":"fabric"},{"key":"null_payload"},{"key":"absent"}]},
+            "no_default": {"type":"str"},
+            "entries": {"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"},"label":{"type":"str","default":"schema"}}},"default":[{"name":"first"},{"name":"second","label":"supplied"}]},
+            "custom_node_type_keys": {"type":"list","items":{"type":"dict","keys":{"key":{"type":"str"}}}}
+        },
+        "dynamic_keys": {"node_type_keys.key":{"type":"dict","keys":{"label":{"type":"str","default":"schema"}}},"custom_node_type_keys.key":{"type":"dict","keys":{"label":{"type":"str","default":"schema"}}}}
+    },
+    "eos_config": {"type":"dict"}
+}"#,
+    )
+    .map(Arc::new)
+    .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
 }
 
 fn data(value: &serde_json::Value, schemas: &avdschema::Store) -> PyResult<Arc<DataStore>> {
@@ -115,10 +136,13 @@ fn defaults_preserve_presence_nulls_dynamic_payloads_and_archive_ownership() {
     let store = data(&input, &schemas).expect("fixture input");
     let fallback =
         data(&serde_json::json!({"fabric":{}, "settings":{}}), &schemas).expect("fallback input");
-    let suppressed = data(&serde_json::json!({"selectors":[], "fabric":{}}), &schemas)
-        .expect("suppressed selector input");
+    let suppressed = data(
+        &serde_json::json!({"node_type_keys":[], "fabric":{}}),
+        &schemas,
+    )
+    .expect("suppressed selector input");
     let null_selector = data(
-        &serde_json::json!({"selectors":null, "fabric":{}}),
+        &serde_json::json!({"node_type_keys":null, "fabric":{}}),
         &schemas,
     )
     .expect("null selector input");
@@ -129,7 +153,7 @@ fn defaults_preserve_presence_nulls_dynamic_payloads_and_archive_ownership() {
     )
     .expect("unsigned input");
     let overlap = data(
-        &serde_json::json!({"selectors":["fabric", "object"], "other_selectors":["fabric"], "fabric":{}, "object":{}}),
+        &serde_json::json!({"node_type_keys":[{"key":"fabric"}, {"key":"object"}], "custom_node_type_keys":[{"key":"fabric"}], "fabric":{}, "object":{}}),
         &schemas,
     )
     .expect("overlapping selector input");

@@ -11,15 +11,29 @@
 //! value iteration and positional search helpers, but are not sequences: indexing and membership
 //! operate on primary keys. Equality compares complete ordered contents of the same nominal type.
 
-use crate::values::ListHandle;
 use data_views::PrimaryKeyValue;
+use pyo3::PyTraverseError;
+use pyo3::PyVisit;
 use pyo3::basic::CompareOp;
-use pyo3::exceptions::{PyIndexError, PyKeyError, PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::PyIndexError;
+use pyo3::exceptions::PyKeyError;
+use pyo3::exceptions::PyOverflowError;
+use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySlice, PyString, PyTuple, PyType};
-use pyo3::{PyTraverseError, PyVisit};
+use pyo3::types::PyBool;
+use pyo3::types::PyDict;
+use pyo3::types::PyInt;
+use pyo3::types::PyList;
+use pyo3::types::PySlice;
+use pyo3::types::PyString;
+use pyo3::types::PyTuple;
+use pyo3::types::PyType;
 
-use crate::descriptors::{PyValueHandle, ResolvedTarget, equality_result};
+use crate::descriptors::PyValueHandle;
+use crate::descriptors::ResolvedTarget;
+use crate::descriptors::equality_result;
+use crate::values::ListHandle;
 
 /// Parse a collection default without conflating explicit None with omission.
 pub(crate) fn get_default(
@@ -80,12 +94,16 @@ impl CollectionInfo {
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
     )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
+    )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.target.traverse(&visit)
     }
 }
 
-#[pyclass(subclass, frozen, skip_from_py_object)]
+#[pyclass(subclass, frozen)]
 #[derive(Debug)]
 pub(crate) struct NativeList {
     handle: ListHandle,
@@ -263,6 +281,10 @@ impl NativeList {
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
     )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
+    )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.info)
     }
@@ -292,7 +314,7 @@ fn search_bound(
     Ok(usize::try_from(position.clamp(0, len_signed)).unwrap_or(0))
 }
 
-#[pyclass(extends=NativeList, subclass, frozen, skip_from_py_object)]
+#[pyclass(extends=NativeList, subclass, frozen)]
 #[derive(Debug)]
 pub(crate) struct NativeIndexedList;
 
@@ -434,6 +456,10 @@ impl NativeIterator {
     #[allow(
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
+    )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.info)

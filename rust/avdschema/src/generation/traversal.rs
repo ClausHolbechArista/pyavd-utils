@@ -168,6 +168,7 @@ impl SchemaOccurrence<'_> {
     /// Return whether this occurrence declares AVD Design dynamic keys.
     pub(crate) fn has_dynamic_keys(&self) -> bool {
         self.path.elements().is_empty()
+            && self.path.schema_name() == crate::SchemaName::AvdDesign
             && self
                 .compiled
                 .avd_design_root
@@ -377,7 +378,10 @@ impl<'a> SchemaTraverser<'a> {
                     .compiled
                     .avd_design_root
                     .as_ref()
-                    .filter(|_| path.elements().is_empty())
+                    .filter(|_| {
+                        path.elements().is_empty()
+                            && path.schema_name() == crate::SchemaName::AvdDesign
+                    })
                     .into_iter()
                     .flat_map(|root| root.dynamic_keys.iter());
                 for (source, child_id) in dynamic_keys {

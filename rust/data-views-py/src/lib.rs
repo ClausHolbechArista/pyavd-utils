@@ -42,9 +42,14 @@ mod values;
 extern crate self as data_views_py;
 
 pub use avdschema::SchemaId;
-pub use catalog::{FieldBinding, ModelBinding, PythonModel, Target, install_models};
+pub use catalog::FieldBinding;
+pub use catalog::ModelBinding;
+pub use catalog::PythonModel;
+pub use catalog::Target;
+pub use catalog::install_models;
+pub use descriptors::PyValueHandle;
+pub use descriptors::wrap_named;
 pub use descriptors::wrap_with_schema;
-pub use descriptors::{PyValueHandle, wrap_named};
 pub use values::ViewHandle;
 
 #[cfg(test)]

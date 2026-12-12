@@ -130,8 +130,12 @@ def generate_data_views(
         raise ValueError(msg)
     reused_schemas = reused_schemas or {}
     registry = build_nominal_model_registry(source, schema_name, list(reused_schemas))
-    python_root_names = {name: names[1] for name, names in reused_schemas.items()} | {schema_name: python_root_name}
-    rust_root_names = {name: names[0] for name, names in reused_schemas.items()} | {schema_name: rust_root_name}
+    # The registry emits canonical schema identities in requested order: reusable roots first,
+    # then the primary root. Associate display names by that order so historical aliases resolve
+    # through Rust's SchemaName parser without duplicating its spelling rules in Python.
+    root_names = dict(zip(registry["roots"], [*reused_schemas.values(), (rust_root_name, python_root_name)], strict=True))
+    python_root_names = {name: names[1] for name, names in root_names.items()}
+    rust_root_names = {name: names[0] for name, names in root_names.items()}
     # Allocate names before projection so selected branches keep their canonical identities,
     # even when the enclosing source model of an external reference is not itself exposed.
     names = _model_names(list(registry["models"]), list(registry["fields"]), python_root_names)
@@ -271,7 +275,7 @@ def _pascal(value: str) -> str:
 def _dynamic_group(field: dict[str, Any]) -> str:
     """Use the schema display name, as in the legacy grouped API, or the selector root."""
     display_name = field.get("display_name")
-    name = str(display_name).replace(" ", "_").lower() if display_name else str(_relation(field)[1]).split(".")[0]
+    name = str(display_name).replace(" ", "_").lower() if display_name else str(_relation(field)[1]).split(".", maxsplit=1)[0]
     return _identifier(name)
 
 
@@ -497,7 +501,7 @@ def _render_rust_model(
     if kind == "List":
         options.append("list")
         if primary_keys:
-            item_fields = by_parent[int(_target(item)[1])]
+            item_fields = by_parent[int(primary_keys[0]["parent"])]
             key_accessors = _field_names(item_fields)
             key_names = ", ".join(key_accessors[int(field["id"])] for field in primary_keys)
             list_kind = "indexed_list" if model["indexed"] else "list"

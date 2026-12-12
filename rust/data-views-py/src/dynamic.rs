@@ -8,13 +8,22 @@
 //! that group's concrete names. Entries and iterators keep the original owner; `.value` wraps
 //! the original payload using its generated target, rather than copying a synthetic document.
 
-use crate::descriptors::{NativeDict, ResolvedTarget, wrap_type};
-use crate::{FieldBinding, ModelBinding, ViewHandle};
 use data_views::FieldRelation;
+use pyo3::PyTraverseError;
+use pyo3::PyVisit;
 use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyModule, PyTuple, PyType};
-use pyo3::{PyTraverseError, PyVisit};
+use pyo3::types::PyDict;
+use pyo3::types::PyModule;
+use pyo3::types::PyTuple;
+use pyo3::types::PyType;
+
+use crate::FieldBinding;
+use crate::ModelBinding;
+use crate::ViewHandle;
+use crate::descriptors::NativeDict;
+use crate::descriptors::ResolvedTarget;
+use crate::descriptors::wrap_type;
 
 fn concrete_keys(parent: &ViewHandle, field: &FieldBinding) -> Vec<String> {
     let mut keys = parent.dynamic_names(field);
@@ -58,6 +67,10 @@ impl DynamicNamespaceField {
     #[allow(
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
+    )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.0)
@@ -120,6 +133,10 @@ impl DynamicGroupField {
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
     )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
+    )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.target.traverse(&visit)
     }
@@ -149,6 +166,10 @@ impl DynamicEntry {
     #[allow(
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
+    )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.group)
@@ -238,6 +259,10 @@ impl DynamicCollection {
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
     )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
+    )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.group)
     }
@@ -285,6 +310,10 @@ impl DynamicIterator {
     #[allow(
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
+    )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.collection)

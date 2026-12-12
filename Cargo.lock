@@ -563,6 +563,7 @@ dependencies = [
  "avdschema",
  "data-views",
  "pyo3",
+ "schema-data",
  "serde_json",
  "tempfile",
 ]

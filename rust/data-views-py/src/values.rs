@@ -8,12 +8,22 @@
 //! owner and a small navigation path into its archived default; no default is inserted into data.
 //! Raw Rust data views continue to observe only supplied values for inheritance and validation.
 
-use crate::{FieldBinding, ModelBinding, Target};
-use avdschema::{
-    SchemaDataMapping, SchemaDataSequence, SchemaDataValue, SchemaId, SchemaValueView, Store,
-};
-use data_views::{FieldRelation, ModelKind, PrimaryKeyValue, ValueHandle};
 use std::sync::Arc;
+
+use avdschema::SchemaId;
+use avdschema::SchemaValueView;
+use avdschema::Store;
+use data_views::FieldRelation;
+use data_views::ModelKind;
+use data_views::PrimaryKeyValue;
+use data_views::ValueHandle;
+use schema_data::SchemaDataMapping;
+use schema_data::SchemaDataSequence;
+use schema_data::SchemaDataValue;
+
+use crate::FieldBinding;
+use crate::ModelBinding;
+use crate::Target;
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -57,38 +67,26 @@ impl ViewHandle {
         let Some(store) = &self.schemas else {
             return Vec::new();
         };
-        let Some(avdschema::SchemaView::Dict(schema)) = self
-            .model
-            .and_then(|model| model.schema_id)
-            .and_then(|id| store.schema(id))
+        let Some(avdschema::SchemaView::AvdDesignRoot(schema)) =
+            store.get(avdschema::SchemaName::AvdDesign)
         else {
             return Vec::new();
         };
-        if schema
-            .dynamic_key(path)
-            .and_then(avdschema::SchemaView::deprecation)
-            .is_some_and(avdschema::DeprecationView::removed)
-        {
+        let Ok(source) = avdschema::DynamicKeySource::try_from(path) else {
             return Vec::new();
-        }
+        };
         let input = InputMapping(self.input());
-        let mut names =
-            avdschema::resolve_dynamic_key_names(schema, path, input).unwrap_or_default();
-        // Validation assigns an overlapping concrete key to the last non-removed selector.
-        // Expose it only through that group's target, never through a conflicting model.
-        for (later_path, later_schema) in schema
+        let mut names = schema.dynamic_key_names(source, input).unwrap_or_default();
+        // Later declarations win even when their effective schemas share the same table ID.
+        // Schema identity alone cannot distinguish the nominal grouping of such payloads.
+        for (later_source, _, _) in schema
             .dynamic_keys()
-            .skip_while(|(name, _)| *name != path)
+            .skip_while(|(candidate, _, _)| *candidate != source)
             .skip(1)
         {
-            if later_schema
-                .deprecation()
-                .is_some_and(avdschema::DeprecationView::removed)
-            {
-                continue;
-            }
-            let later =
-                avdschema::resolve_dynamic_key_names(schema, later_path, input).unwrap_or_default();
+            let later = schema
+                .dynamic_key_names(later_source, input)
+                .unwrap_or_default();
             names.retain(|name| !later.contains(name));
         }
         names
@@ -312,8 +310,7 @@ impl ViewHandle {
         match &self.source {
             Source::Data(value) => value
                 .as_dict()
-                .map(|dict| dict.keys().map(str::to_owned).collect())
-                .unwrap_or_default(),
+                .map_or_else(Vec::new, |dict| dict.keys().map(str::to_owned).collect()),
             _ => match self.schema_value() {
                 Some(SchemaValueView::Object(values)) => {
                     values.iter().map(|(key, _)| key.to_owned()).collect()
@@ -451,6 +448,25 @@ impl<'a> SchemaDataValue<'a> for InputValue<'a> {
         match self {
             Self::Data(value) => value.as_str(),
             Self::Schema(SchemaValueView::String(value)) => Some(value),
+            _ => None,
+        }
+    }
+    fn as_scalar_string(self) -> Option<std::borrow::Cow<'a, str>> {
+        use std::borrow::Cow;
+        if let Some(value) = self.as_str() {
+            return Some(Cow::Borrowed(value));
+        }
+        match self {
+            Self::Data(value) => value
+                .as_bool()
+                .map(|value| Cow::Borrowed(if value { "True" } else { "False" }))
+                .or_else(|| value.as_i64().map(|value| Cow::Owned(value.to_string())))
+                .or_else(|| value.as_u64().map(|value| Cow::Owned(value.to_string()))),
+            Self::Schema(SchemaValueView::Bool(value)) => {
+                Some(Cow::Borrowed(if value { "True" } else { "False" }))
+            }
+            Self::Schema(SchemaValueView::I64(value)) => Some(Cow::Owned(value.to_string())),
+            Self::Schema(SchemaValueView::U64(value)) => Some(Cow::Owned(value.to_string())),
             _ => None,
         }
     }

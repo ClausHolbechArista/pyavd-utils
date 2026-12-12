@@ -12,13 +12,23 @@
 
 use std::collections::BTreeMap;
 
-use data_views::{ArchiveModel, FieldDescriptor, ModelDescriptor, ModelKind};
+use data_views::ArchiveModel;
+use data_views::FieldDescriptor;
+use data_views::ModelDescriptor;
+use data_views::ModelKind;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyModule, PyType};
+use pyo3::types::PyDict;
+use pyo3::types::PyModule;
+use pyo3::types::PyType;
 
-use crate::collections::{CollectionInfo, NativeIndexedList, NativeList};
-use crate::descriptors::{ModelInfo, NativeDict, NativeField, ResolvedTarget};
+use crate::collections::CollectionInfo;
+use crate::collections::NativeIndexedList;
+use crate::collections::NativeList;
+use crate::descriptors::ModelInfo;
+use crate::descriptors::NativeDict;
+use crate::descriptors::NativeField;
+use crate::descriptors::ResolvedTarget;
 
 /// Conversion to perform after reading a field or collection item.
 #[derive(Clone, Copy, Debug)]

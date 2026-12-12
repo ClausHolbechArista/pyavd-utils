@@ -7,6 +7,8 @@
 //! A typed root is checked once against its generated descriptor. Child views retain that proof.
 //! A generic value handle cannot be promoted merely because its value is a dictionary or list.
 
+use std::marker::PhantomData;
+
 use crate::ArchiveError;
 use crate::ArchiveModel;
 use crate::DataStore;
@@ -19,7 +21,6 @@ use crate::ScalarType;
 use crate::ValidationMode;
 use crate::ValueView;
 use crate::modes::invariant_failure;
-use std::marker::PhantomData;
 
 /// Generated model whose backing value has passed its structural and mode-specific checks.
 pub trait DataView<'a>: ArchiveModel + Sized {

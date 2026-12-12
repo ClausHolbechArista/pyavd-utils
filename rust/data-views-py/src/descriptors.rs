@@ -4,18 +4,26 @@
 
 //! Native property descriptors, scalar conversion, and archive-owner-preserving wrappers.
 
-use crate::values::{DictHandle, ViewHandle as ValueHandle};
-use pyo3::basic::CompareOp;
-use pyo3::exceptions::{PyAttributeError, PyTypeError};
-use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyInt, PyModule, PyString, PyType};
-use pyo3::{PyTraverseError, PyVisit};
 use std::sync::Arc;
 
+use pyo3::PyTraverseError;
+use pyo3::PyVisit;
+use pyo3::basic::CompareOp;
+use pyo3::exceptions::PyAttributeError;
+use pyo3::exceptions::PyTypeError;
+use pyo3::prelude::*;
+use pyo3::types::PyBool;
+use pyo3::types::PyInt;
+use pyo3::types::PyModule;
+use pyo3::types::PyString;
+use pyo3::types::PyType;
+
 use crate::Target;
+use crate::values::DictHandle;
+use crate::values::ViewHandle as ValueHandle;
 
 /// Private owner-preserving constructor argument shared by native model wrappers.
-#[pyclass(name = "_ValueHandle", frozen, skip_from_py_object)]
+#[pyclass(name = "_ValueHandle", frozen)]
 #[derive(Clone, Debug)]
 pub struct PyValueHandle(pub ValueHandle);
 
@@ -25,7 +33,7 @@ pub struct PyValueHandle(pub ValueHandle);
 pub(crate) struct ModelInfo(pub &'static crate::ModelBinding);
 
 /// Shared dictionary backing for all generated native Python model types.
-#[pyclass(subclass, frozen, skip_from_py_object)]
+#[pyclass(subclass, frozen)]
 #[derive(Debug)]
 pub(crate) struct NativeDict(DictHandle);
 
@@ -66,7 +74,8 @@ impl NativeDict {
     }
 
     /// Whether the backing data supplies a non-null field, independently of accessor defaults.
-    fn _is_defined(&self, name: &str) -> PyResult<bool> {
+    #[pyo3(name = "_is_defined")]
+    fn is_defined(&self, name: &str) -> PyResult<bool> {
         let field = self
             .0
             .0
@@ -76,7 +85,8 @@ impl NativeDict {
     }
 
     /// Whether the field uses a schema default or an implicit empty collection fallback.
-    fn _is_default(&self, name: &str) -> PyResult<bool> {
+    #[pyo3(name = "_is_default")]
+    fn is_default(&self, name: &str) -> PyResult<bool> {
         let field = self
             .0
             .0
@@ -280,6 +290,10 @@ impl NativeField {
     #[allow(
         clippy::needless_pass_by_value,
         reason = "The PyO3 GC protocol accepts PyVisit by value."
+    )]
+    #[allow(
+        clippy::same_name_method,
+        reason = "PyO3 requires this method name for its garbage-collection protocol."
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.target.traverse(&visit)

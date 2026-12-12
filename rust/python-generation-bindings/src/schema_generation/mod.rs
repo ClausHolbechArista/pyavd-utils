@@ -114,16 +114,23 @@ pub(crate) mod _schema_generation {
                 "Error while loading the Schema Store from file: {err}"
             ))
         })?;
-        nominal_model_ir_with_reused_schemas_json(
-            &store,
-            schema_name,
-            reused_schema_names.as_deref().unwrap_or_default(),
-        )
-        .map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "Error while building the nominal model registry: {err}"
-            ))
-        })
+        let schema_name = schema_name
+            .parse()
+            .map_err(|error: avdschema::InvalidSchemaName| {
+                PyValueError::new_err(error.to_string())
+            })?;
+        let reused_schema_names = reused_schema_names
+            .unwrap_or_default()
+            .iter()
+            .map(|name| name.parse())
+            .collect::<Result<Vec<avdschema::SchemaName>, _>>()
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        nominal_model_ir_with_reused_schemas_json(&store, schema_name, &reused_schema_names)
+            .map_err(|err| {
+                PyRuntimeError::new_err(format!(
+                    "Error while building the nominal model registry: {err}"
+                ))
+            })
     }
 
     #[pyfunction]

@@ -11,18 +11,18 @@ import pytest
 
 from pyavd_utils_gen.data_view_generation import generate_data_views
 
-ARTIFACTS = Path(__file__).parent / "artifacts"
+SCHEMAS = Path(__file__).parents[1] / "schemas/schemas.json"
 
 
 def test_python_feature_changes_only_binding_annotations(tmp_path: Path) -> None:
     """Opt-in Python compilation preserves Rust model identities and Python typing contracts."""
-    source = ARTIFACTS / "schemas.json"
+    source = SCHEMAS
     baseline = tmp_path / "baseline"
     gated = tmp_path / "gated"
     for destination, feature in ((baseline, None), (gated, "python")):
         generate_data_views(
             source,
-            "schema_generation_fixture",
+            "cv_deploy",
             destination / "models.rs",
             destination / "stubs",
             "Fixture",
@@ -75,10 +75,16 @@ def _stub_classes(package: Path) -> dict[str, ast.ClassDef]:
     return classes
 
 
+def _annotation_source(annotation: ast.expr | None) -> str:
+    """Require and render a promised method return annotation."""
+    assert annotation is not None
+    return ast.unparse(annotation)
+
+
 def test_collection_api_signatures_are_declared_once(tmp_path: Path) -> None:
     """Keep native utility signatures and documentation in shared bases, not every model."""
     rust, pyi = tmp_path / "models.rs", tmp_path / "models_stubs"
-    generate_data_views(ARTIFACTS / "schemas.json", "schema_generation_fixture", rust, pyi, "SchemaGenerationFixture", "SchemaGenerationFixture")
+    generate_data_views(SCHEMAS, "cv_deploy", rust, pyi, "SchemaGenerationFixture", "SchemaGenerationFixture")
     classes = [node for node in ast.parse(_combined_stub_source(pyi)).body if isinstance(node, ast.ClassDef)]
     methods = [node.name for model in classes for node in model.body if isinstance(node, ast.FunctionDef)]
     for name in ["__bool__", "__len__", "__iter__", "__reversed__", "count", "index", "keys", "values", "items"]:
@@ -93,7 +99,7 @@ def test_collection_stubs_distinguish_positional_and_primary_key_access(tmp_path
     source.write_text(
         json.dumps(
             {
-                "fixture": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "empty": {"type": "dict"},
@@ -113,7 +119,7 @@ def test_collection_stubs_distinguish_positional_and_primary_key_access(tmp_path
         encoding="UTF-8",
     )
     rust, pyi = tmp_path / "models.rs", tmp_path / "models_stubs"
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture")
+    generate_data_views(source, "cv_deploy", rust, pyi, "Fixture", "Fixture")
     classes = _stub_classes(pyi)
     positional = classes["Fixture.Values"]
     keyed = classes["Fixture.Entries"]
@@ -124,15 +130,15 @@ def test_collection_stubs_distinguish_positional_and_primary_key_access(tmp_path
     assert [ast.unparse(base) for base in classes["Fixture.EntriesItem"].bases] == ["Fixture.EntriesItemBase"]
     collection_methods = {node.name: node for node in classes["_Collection"].body if isinstance(node, ast.FunctionDef)}
     assert {"__len__", "__iter__", "__reversed__", "count", "index", "__eq__"} == collection_methods.keys()
-    assert ast.unparse(collection_methods["count"].args.args[1].annotation) == "object"
-    assert ast.unparse(collection_methods["__iter__"].returns) == "Iterator[_T_co]"
+    assert _annotation_source(collection_methods["count"].args.args[1].annotation) == "object"
+    assert _annotation_source(collection_methods["__iter__"].returns) == "Iterator[_T_co]"
     assert not any(isinstance(node, ast.FunctionDef) for node in positional.body)
     indexed_methods = {node.name: node for node in classes["_IndexedList"].body if isinstance(node, ast.FunctionDef)}
     assert {"__contains__", "__getitem__", "get", "keys", "values", "items"} == indexed_methods.keys()
     key_getitem = indexed_methods["__getitem__"]
     assert key_getitem.args.args[1].arg == "key"
-    assert ast.unparse(key_getitem.args.args[1].annotation) == "_K"
-    assert ast.unparse(key_getitem.returns) == "_T_co"
+    assert _annotation_source(key_getitem.args.args[1].annotation) == "_K"
+    assert _annotation_source(key_getitem.returns) == "_T_co"
     assert [ast.unparse(base) for base in classes["Fixture.Empty"].bases] == ["_Model"]
     model_methods = {node.name for node in classes["_Model"].body if isinstance(node, ast.FunctionDef)}
     assert {"__bool__", "__eq__", "_is_defined", "_is_default"} == model_methods
@@ -144,8 +150,8 @@ def test_generate_data_views(tmp_path: Path) -> None:
     pyi = tmp_path / "models_stubs"
 
     generate_data_views(
-        ARTIFACTS / "schemas.json",
-        "schema_generation_fixture",
+        SCHEMAS,
+        "cv_deploy",
         rust,
         pyi,
         "SchemaGenerationFixture",
@@ -186,7 +192,7 @@ def test_root_level_collection_has_parent_reexport_and_keeps_item_namespace(tmp_
     source.write_text(
         json.dumps(
             {
-                "fixture": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "devices": {
@@ -208,7 +214,7 @@ def test_root_level_collection_has_parent_reexport_and_keeps_item_namespace(tmp_
     )
     rust = tmp_path / "avd_design.rs"
     stubs = tmp_path / "avd_design_stubs"
-    generate_data_views(source, "fixture", rust, stubs, "AvdDesign", "AVDDesign")
+    generate_data_views(source, "cv_deploy", rust, stubs, "AvdDesign", "AVDDesign")
 
     root_module = (rust.with_suffix("") / "avd_design.rs").read_text(encoding="UTF-8")
     devices_module = (rust.with_suffix("") / "avd_design" / "devices.rs").read_text(encoding="UTF-8")
@@ -232,16 +238,16 @@ def test_generate_data_views_projects_static_root_keys(tmp_path: Path) -> None:
     reordered_pyi = tmp_path / "reordered_stubs"
 
     generate_data_views(
-        ARTIFACTS / "schemas.json",
-        "schema_generation_fixture",
+        SCHEMAS,
+        "cv_deploy",
         full_rust,
         full_pyi,
         "SchemaGenerationFixture",
         "SchemaGenerationFixture",
     )
     generate_data_views(
-        ARTIFACTS / "schemas.json",
-        "schema_generation_fixture",
+        SCHEMAS,
+        "cv_deploy",
         projected_rust,
         projected_pyi,
         "SchemaGenerationFixture",
@@ -249,8 +255,8 @@ def test_generate_data_views_projects_static_root_keys(tmp_path: Path) -> None:
         root_keys=["accounting", "interface_profiles"],
     )
     generate_data_views(
-        ARTIFACTS / "schemas.json",
-        "schema_generation_fixture",
+        SCHEMAS,
+        "cv_deploy",
         reordered_rust,
         reordered_pyi,
         "SchemaGenerationFixture",
@@ -286,8 +292,8 @@ def test_generate_data_views_reuses_pure_cross_schema_references(tmp_path: Path)
     source.write_text(
         json.dumps(
             {
-                "external": {"type": "dict", "keys": {"shared": {"type": "dict", "keys": {"name": {"type": "str"}}}}},
-                "root": {"type": "dict", "keys": {"value": {"type": "dict", "$ref": "external#/keys/shared"}}},
+                "eos_config": {"type": "dict", "keys": {"shared": {"type": "dict", "keys": {"name": {"type": "str"}}}}},
+                "cv_deploy": {"type": "dict", "keys": {"value": {"type": "dict", "$ref": "eos_config#/keys/shared"}}},
             }
         ),
         encoding="UTF-8",
@@ -297,12 +303,12 @@ def test_generate_data_views_reuses_pure_cross_schema_references(tmp_path: Path)
 
     generate_data_views(
         source,
-        "root",
+        "cv_deploy",
         rust,
         pyi,
         "Root",
         "Root",
-        reused_schemas={"external": ("External", "External")},
+        reused_schemas={"eos_config": ("External", "External")},
     )
 
     rust_source = _combined_rust_source(rust)
@@ -325,8 +331,8 @@ def test_generate_data_views_rejects_unknown_root_key(tmp_path: Path) -> None:
     """Reject a misspelled projection instead of silently generating an empty branch."""
     with pytest.raises(ValueError, match=r"unknown static root key.*missing"):
         generate_data_views(
-            ARTIFACTS / "schemas.json",
-            "schema_generation_fixture",
+            SCHEMAS,
+            "cv_deploy",
             tmp_path / "models.rs",
             tmp_path / "models_stubs",
             "SchemaGenerationFixture",
@@ -345,8 +351,8 @@ def test_generate_data_views_rejects_stub_package_inside_rust_module_tree(tmp_pa
 
     with pytest.raises(ValueError, match="stub package must be outside the generated Rust module tree"):
         generate_data_views(
-            ARTIFACTS / "schemas.json",
-            "schema_generation_fixture",
+            SCHEMAS,
+            "cv_deploy",
             rust,
             stub_package,
             "SchemaGenerationFixture",
@@ -363,15 +369,15 @@ def test_nested_names_preserve_canonical_reuse_and_item_guarantees(tmp_path: Pat
     source.write_text(
         json.dumps(
             {
-                "external": {
+                "eos_config": {
                     "type": "dict",
                     "keys": {"section": {"type": "dict", "keys": {"settings": {"type": "dict", "keys": {"enabled": {"type": "bool"}}}}}},
                 },
-                "fixture": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
-                        "first": {"type": "dict", "$ref": "external#/keys/section/keys/settings"},
-                        "second": {"type": "dict", "$ref": "external#/keys/section/keys/settings"},
+                        "first": {"type": "dict", "$ref": "eos_config#/keys/section/keys/settings"},
+                        "second": {"type": "dict", "$ref": "eos_config#/keys/section/keys/settings"},
                         "devices": {
                             "type": "list",
                             "primary_key": "name",
@@ -384,7 +390,7 @@ def test_nested_names_preserve_canonical_reuse_and_item_guarantees(tmp_path: Pat
         encoding="UTF-8",
     )
     rust, pyi = tmp_path / "models.rs", tmp_path / "models_stubs"
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture", reused_schemas={"external": ("EosConfig", "EOSConfig")})
+    generate_data_views(source, "cv_deploy", rust, pyi, "Fixture", "Fixture", reused_schemas={"eos_config": ("EosConfig", "EOSConfig")})
     stub = _combined_stub_source(pyi)
     classes = _stub_classes(pyi)
     assert {
@@ -406,14 +412,14 @@ def test_nested_names_preserve_canonical_reuse_and_item_guarantees(tmp_path: Pat
     assert [ast.unparse(base) for base in classes["Fixture.DevicesItem"].bases] == ["Fixture.DevicesItemBase"]
     base_name = next(node for node in classes["Fixture.DevicesItemBase"].body if isinstance(node, ast.FunctionDef) and node.name == "name")
     guaranteed_name = next(node for node in classes["Fixture.DevicesItem"].body if isinstance(node, ast.FunctionDef) and node.name == "name")
-    assert ast.unparse(base_name.returns) == "str | None"
-    assert ast.unparse(guaranteed_name.returns) == "str"
+    assert _annotation_source(base_name.returns) == "str | None"
+    assert _annotation_source(guaranteed_name.returns) == "str"
     rust_source = _combined_rust_source(rust)
     assert rust_source.count('python(name = "EOSConfig.Section.Settings",') == 1
     assert "pub mod eos_config;" in rust_source
     projected_rust, projected_pyi = tmp_path / "projected.rs", tmp_path / "projected_stubs"
     generate_data_views(
-        source, "fixture", projected_rust, projected_pyi, "Fixture", "Fixture", root_keys=["first"], reused_schemas={"external": ("EosConfig", "EOSConfig")}
+        source, "cv_deploy", projected_rust, projected_pyi, "Fixture", "Fixture", root_keys=["first"], reused_schemas={"eos_config": ("EosConfig", "EOSConfig")}
     )
     assert "EOSConfig.Section.Settings" in _stub_classes(projected_pyi)
 
@@ -424,14 +430,14 @@ def test_generate_data_views_normalizes_identifiers(tmp_path: Path) -> None:
     source.write_text(
         json.dumps(
             {
-                "fixture": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "match": {"type": "str"},
                         "override": {"type": "str"},
                         "Vxlan1": {"type": "dict"},
                         "vxlan1": {"type": "dict"},
-                        "foo-bar": {"type": "dict"},
+                        "foo__bar": {"type": "dict"},
                         "foo_bar": {"type": "dict"},
                         "View": {"type": "dict"},
                     },
@@ -443,7 +449,7 @@ def test_generate_data_views_normalizes_identifiers(tmp_path: Path) -> None:
     rust = tmp_path / "models.rs"
     pyi = tmp_path / "models_stubs"
 
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture")
+    generate_data_views(source, "cv_deploy", rust, pyi, "Fixture", "Fixture")
 
     rust_source = _combined_rust_source(rust)
     pyi_source = _combined_stub_source(pyi)
@@ -469,22 +475,22 @@ def test_validation_modes_preserve_reuse_and_python_presence_contracts(tmp_path:
     source.write_text(
         json.dumps(
             {
-                "shared": {
+                "eos_config": {
                     "type": "dict",
                     "keys": {
                         "name": {"type": "str", "required": True},
                         "enabled": {"type": "bool", "default": True},
                     },
                 },
-                "fixture": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
-                        "strict": {"$ref": "shared#", "type": "dict"},
-                        "patch": {"$ref": "shared#", "type": "dict", "relaxed_validation": True},
+                        "strict": {"$ref": "eos_config#", "type": "dict"},
+                        "patch": {"$ref": "eos_config#", "type": "dict", "relaxed_validation": True},
                         "numbers": {"type": "list", "items": {"type": "int", "required": True}},
                         "entries": {"type": "list", "primary_key": "name", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}},
-                        "foo-bar": {"type": "str"},
-                        "foo_bar": {"type": "str"},
+                        "match": {"type": "str"},
+                        "field_match": {"type": "str"},
                     },
                 },
             }
@@ -492,7 +498,7 @@ def test_validation_modes_preserve_reuse_and_python_presence_contracts(tmp_path:
         encoding="UTF-8",
     )
     rust, pyi = tmp_path / "models.rs", tmp_path / "models_stubs"
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture", reused_schemas={"shared": ("Shared", "Shared")})
+    generate_data_views(source, "cv_deploy", rust, pyi, "Fixture", "Fixture", reused_schemas={"eos_config": ("Shared", "Shared")})
     rust_source = _combined_rust_source(rust)
     pyi_source = _combined_stub_source(pyi)
     assert rust_source.count("pub struct Shared<'a, Mode>") == 1
@@ -508,7 +514,7 @@ def test_validation_modes_preserve_reuse_and_python_presence_contracts(tmp_path:
     root_class = next(node for node in ast.parse(pyi_source).body if isinstance(node, ast.ClassDef) and node.name == "Fixture")
     properties = [node.name for node in root_class.body if isinstance(node, ast.FunctionDef)]
     assert len(properties) == len(set(properties))
-    assert sum(name.startswith("foo_bar_slot_") for name in properties) == 2
+    assert sum(name.startswith("field_match_slot_") for name in properties) == 2
     ast.parse(pyi_source)
 
 
@@ -518,16 +524,16 @@ def test_duplicate_key_lists_keep_sequence_api_and_guaranteed_item_keys(tmp_path
     source.write_text(
         json.dumps(
             {
-                "shared": {"type": "dict", "keys": {"name": {"type": "str"}}},
-                "fixture": {
+                "eos_config": {"type": "dict", "keys": {"name": {"type": "str"}}},
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
-                        "standalone": {"type": "dict", "$ref": "shared#"},
+                        "standalone": {"type": "dict", "$ref": "eos_config#"},
                         "duplicates": {
                             "type": "list",
                             "primary_key": "name",
                             "allow_duplicate_primary_key": True,
-                            "items": {"type": "dict", "$ref": "shared#"},
+                            "items": {"type": "dict", "$ref": "eos_config#"},
                         },
                     },
                 },
@@ -536,7 +542,7 @@ def test_duplicate_key_lists_keep_sequence_api_and_guaranteed_item_keys(tmp_path
         encoding="UTF-8",
     )
     rust, pyi = tmp_path / "models.rs", tmp_path / "models_stubs"
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture", reused_schemas={"shared": ("Shared", "Shared")})
+    generate_data_views(source, "cv_deploy", rust, pyi, "Fixture", "Fixture", reused_schemas={"eos_config": ("Shared", "Shared")})
     rust_source = _combined_rust_source(rust)
     assert "data_view(list, primary_key(name), python(" in rust_source
     assert rust_source.count("pub struct Shared<'a, Mode>") == 1
@@ -568,8 +574,8 @@ def test_generate_data_views_uses_language_specific_root_names(tmp_path: Path) -
     pyi = tmp_path / "models_stubs"
 
     generate_data_views(
-        ARTIFACTS / "schemas.json",
-        "schema_generation_fixture",
+        SCHEMAS,
+        "cv_deploy",
         rust,
         pyi,
         "AvdDesign",
@@ -591,7 +597,7 @@ def test_generate_data_views_skips_removed_dangling_primary_key(tmp_path: Path) 
     source.write_text(
         json.dumps(
             {
-                "fixture": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "historic_values": {
@@ -608,7 +614,7 @@ def test_generate_data_views_skips_removed_dangling_primary_key(tmp_path: Path) 
     rust = tmp_path / "models.rs"
     pyi = tmp_path / "models_stubs"
 
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture")
+    generate_data_views(source, "cv_deploy", rust, pyi, "Fixture", "Fixture")
 
     rust_source = _combined_rust_source(rust)
     pyi_source = _combined_stub_source(pyi)
@@ -623,15 +629,16 @@ def test_generate_data_views_keeps_dynamic_model_descriptors(tmp_path: Path) -> 
     source.write_text(
         json.dumps(
             {
-                "fixture": {
+                "eos_config": {"type": "dict"},
+                "avd_design": {
                     "type": "dict",
                     "dynamic_keys": {
-                        "selectors.names": {
+                        "node_type_keys.key": {
                             "type": "dict",
                             "keys": {"enabled": {"type": "bool"}},
                         }
                     },
-                }
+                },
             }
         ),
         encoding="UTF-8",
@@ -639,20 +646,20 @@ def test_generate_data_views_keeps_dynamic_model_descriptors(tmp_path: Path) -> 
     rust = tmp_path / "models.rs"
     pyi = tmp_path / "models_stubs"
 
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture")
+    generate_data_views(source, "avd_design", rust, pyi, "Fixture", "Fixture")
 
     rust_source = _combined_rust_source(rust)
-    assert re.search(r'#\[data_view\(schema = Dict\(\d+\), python_name = "selectors", dynamic = "selectors.names"\)\]', rust_source)
-    assert "pub selectors_names: ::data_views::Field<DynamicSlot0<'a, Mode>>" in rust_source
+    assert re.search(r'#\[data_view\(schema = Dict\(\d+\), python_name = "node_type_keys", dynamic = "node_type_keys.key"\)\]', rust_source)
+    assert "pub node_type_keys_key: ::data_views::Field<DynamicSlot0<'a, Mode>>" in rust_source
     assert "pub struct DynamicSlot0" in rust_source
-    assert re.search(r'python\(name = "Fixture._DynamicKeys.Selectors", schema = Dict\(\d+\)\)', rust_source)
+    assert re.search(r'python\(name = "Fixture._DynamicKeys.NodeTypeKeys", schema = Dict\(\d+\)\)', rust_source)
     classes = _stub_classes(pyi)
-    assert "Fixture._DynamicKeys.Selectors" in classes
+    assert "Fixture._DynamicKeys.NodeTypeKeys" in classes
     group = next(node for node in classes["Fixture._DynamicKeys"].body if isinstance(node, ast.FunctionDef))
-    assert group.name == "selectors"
-    assert ast.unparse(group.returns) == "_DynamicCollection[Fixture._DynamicKeys.Selectors]"
+    assert group.name == "node_type_keys"
+    assert _annotation_source(group.returns) == "_DynamicCollection[Fixture._DynamicKeys.NodeTypeKeys]"
     get_overloads = [node for node in classes["_DynamicCollection"].body if isinstance(node, ast.FunctionDef) and node.name == "get"]
-    assert [ast.unparse(node.returns) for node in get_overloads] == ["_DynamicEntry[_T_co] | UndefinedType", "_DynamicEntry[_T_co] | _D"]
+    assert [_annotation_source(node.returns) for node in get_overloads] == ["_DynamicEntry[_T_co] | UndefinedType", "_DynamicEntry[_T_co] | _D"]
     assert not (rust.with_suffix("") / "native.rs").exists()
 
 
@@ -662,12 +669,12 @@ def test_dynamic_groups_use_schema_names_and_preserve_reused_types(tmp_path: Pat
     source.write_text(
         json.dumps(
             {
-                "external": {"type": "dict", "display_name": "Class", "keys": {"enabled": {"type": "bool", "default": True}}},
-                "fixture": {
+                "eos_config": {"type": "dict", "display_name": "Class", "keys": {"enabled": {"type": "bool", "default": True}}},
+                "avd_design": {
                     "type": "dict",
                     "dynamic_keys": {
                         "node_type_keys.key": {"type": "dict", "display_name": "Node types", "keys": {"id": {"type": "int"}}},
-                        "other_keys.name": {"type": "dict", "$ref": "external#"},
+                        "custom_node_type_keys.key": {"type": "dict", "$ref": "eos_config#"},
                     },
                 },
             }
@@ -675,9 +682,9 @@ def test_dynamic_groups_use_schema_names_and_preserve_reused_types(tmp_path: Pat
         encoding="UTF-8",
     )
     rust, pyi = tmp_path / "models.rs", tmp_path / "models_stubs"
-    generate_data_views(source, "fixture", rust, pyi, "Fixture", "Fixture", reused_schemas={"external": ("External", "External")})
+    generate_data_views(source, "avd_design", rust, pyi, "Fixture", "Fixture", reused_schemas={"eos_config": ("External", "External")})
     classes = _stub_classes(pyi)
-    groups = {node.name: ast.unparse(node.returns) for node in classes["Fixture._DynamicKeys"].body if isinstance(node, ast.FunctionDef)}
+    groups = {node.name: _annotation_source(node.returns) for node in classes["Fixture._DynamicKeys"].body if isinstance(node, ast.FunctionDef)}
     assert groups == {"node_types": "_DynamicCollection[Fixture._DynamicKeys.NodeTypes]", "field_class": "_DynamicCollection[External]"}
     declarations = _combined_rust_source(rust)
     assert 'python_name = "node_types"' in declarations
@@ -691,16 +698,39 @@ def test_dynamic_group_name_collisions_are_rejected(tmp_path: Path) -> None:
     source.write_text(
         json.dumps(
             {
-                "fixture": {
+                "eos_config": {"type": "dict"},
+                "avd_design": {
                     "type": "dict",
                     "dynamic_keys": {
-                        "first.names": {"type": "dict", "display_name": "Same name"},
-                        "second.names": {"type": "dict", "display_name": "Same name"},
+                        "node_type_keys.key": {"type": "dict", "display_name": "Same name"},
+                        "custom_node_type_keys.key": {"type": "dict", "display_name": "Same name"},
                     },
-                }
+                },
             }
         ),
         encoding="UTF-8",
     )
     with pytest.raises(ValueError, match=r"conflicting dynamic key group Fixture\.same_name"):
-        generate_data_views(source, "fixture", tmp_path / "models.rs", tmp_path / "models_stubs", "Fixture", "Fixture")
+        generate_data_views(source, "avd_design", tmp_path / "models.rs", tmp_path / "models_stubs", "Fixture", "Fixture")
+
+
+def test_historical_schema_aliases_generate_the_same_models(tmp_path: Path) -> None:
+    """Canonical identities retain caller-selected class names for both schema spellings."""
+    roots = (("avd_design", "eos_config"), ("eos_designs", "eos_cli_config_gen"))
+    generated = []
+    for index, (primary, reused) in enumerate(roots):
+        source = tmp_path / f"schemas-{index}.json"
+        source.write_text(
+            json.dumps(
+                {
+                    primary: {"type": "dict", "keys": {"config": {"type": "dict", "$ref": f"{reused}#"}}},
+                    reused: {"type": "dict", "keys": {"enabled": {"type": "bool", "default": True}}},
+                }
+            ),
+            encoding="UTF-8",
+        )
+        destination = tmp_path / str(index)
+        rust, stubs = destination / "models.rs", destination / "stubs"
+        generate_data_views(source, primary, rust, stubs, "AvdDesign", "AVDDesign", reused_schemas={reused: ("EosConfig", "EOSConfig")})
+        generated.append((_rust_sources(rust), _stub_sources(stubs)))
+    assert generated[0] == generated[1]

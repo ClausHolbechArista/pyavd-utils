@@ -51,10 +51,11 @@ mod modes;
 mod store;
 mod views;
 
+pub use data_views_macros::data_view;
+
 pub use self::modes::*;
 pub use self::store::*;
 pub use self::views::*;
-pub use data_views_macros::data_view;
 
 #[cfg(test)]
 mod tests;

@@ -13,10 +13,10 @@ from pyavd_utils_gen.data_view_generation import generate_data_views
 
 def test_native_catalog_and_stub_generation_is_deterministic(tmp_path: Path) -> None:
     """Emit deterministic split stubs with shared bases and explicit root exports."""
-    source = Path(__file__).parent / "artifacts/schemas.json"
+    source = Path(__file__).parents[1] / "schemas/schemas.json"
     pyi = tmp_path / "models_stubs"
     rust = tmp_path / "models.rs"
-    arguments = (source, "schema_generation_fixture", rust, pyi, "SchemaGenerationFixture", "SchemaGenerationFixture")
+    arguments = (source, "cv_deploy", rust, pyi, "SchemaGenerationFixture", "SchemaGenerationFixture")
     generate_data_views(*arguments)
     stub_before = {path.relative_to(pyi): path.read_bytes() for path in sorted(pyi.glob("*.pyi"))}
     root_before = rust.read_text()

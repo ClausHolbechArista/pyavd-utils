@@ -7,14 +7,16 @@
 //! Archive storage and views belong to the data-views crate. This module owns the validation
 //! policy and prevents publication when parsing or schema validation reports an error.
 
+use std::path::Path;
+
+use avdschema::Store;
+use data_views::ModelRegistry;
+
 use crate::Configuration;
 use crate::StoreValidateError;
 use crate::StoreValidateInput as _;
 use crate::ValidationResult;
 use crate::feedback::InputDiagnostic;
-use avdschema::Store;
-use data_views::ModelRegistry;
-use std::path::Path;
 
 /// Failure during validation or archive publication.
 #[derive(Debug, derive_more::Display, derive_more::From)]
@@ -49,7 +51,7 @@ pub struct ArchivePublication {
 )]
 pub fn validate_json_to_archive(
     schemas: &Store,
-    schema_name: &str,
+    schema_name: avdschema::SchemaName,
     input: &str,
     destination: &Path,
     registry: ModelRegistry,
@@ -57,7 +59,7 @@ pub fn validate_json_to_archive(
     let configuration = Configuration {
         return_coerced_data: true,
         return_coercion_infos: true,
-        warn_eos_config_keys: matches!(schema_name, "avd_design" | "eos_designs"),
+        warn_eos_config_keys: schema_name == avdschema::SchemaName::AvdDesign,
         ..Configuration::default()
     };
     let output = schemas.validate_json(input, schema_name, Some(&configuration))?;
@@ -81,12 +83,13 @@ pub fn validate_json_to_archive(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use avdschema::Load as _;
     use avdschema::StoreSource;
+    use data_views::*;
 
     use super::*;
-    use data_views::*;
-    use std::sync::Arc;
 
     const ITEM_FIELDS: &[FieldDescriptor] = &[
         FieldDescriptor {
@@ -159,7 +162,7 @@ mod tests {
     };
 
     fn schemas() -> Store {
-        let source = StoreSource::from_json(r#"{"root":{"type":"dict","keys":{"name":{"type":"str"},"items":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"},"enabled":{"type":"bool"}}}}}}}"#).expect("valid source");
+        let source = StoreSource::from_json(r#"{"cv_deploy":{"type":"dict","keys":{"name":{"type":"str"},"items":{"type":"list","primary_key":"name","items":{"type":"dict","keys":{"name":{"type":"str"},"enabled":{"type":"bool"}}}}}}}"#).expect("valid source");
         Store::compile(&source).expect("valid store")
     }
 
@@ -170,7 +173,7 @@ mod tests {
         let schemas = schemas();
         let result = validate_json_to_archive(
             &schemas,
-            "root",
+            avdschema::SchemaName::CvDeploy,
             r#"{"name":"leaf1","items":[{"name":"Ethernet1","enabled":true}]}"#,
             &destination,
             REGISTRY,
@@ -224,12 +227,17 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let destination = directory.path().join("data.rkyv");
         let schemas = schemas();
-        let result =
-            validate_json_to_archive(&schemas, "root", r#"{"name":[]}"#, &destination, REGISTRY)
-                .expect("validation result");
+        let result = validate_json_to_archive(
+            &schemas,
+            avdschema::SchemaName::CvDeploy,
+            r#"{"name":[]}"#,
+            &destination,
+            REGISTRY,
+        )
+        .expect("validation result");
         assert!(!result.published);
         assert!(!destination.exists());
-        assert!(!result.validation.errors.is_empty());
+        assert_ne!(result.validation.errors, vec![]);
     }
 
     #[test]
@@ -242,14 +250,14 @@ mod tests {
             let destination = directory.path().join(format!("{schema_name}.rkyv"));
             let result = validate_json_to_archive(
                 &schemas,
-                schema_name,
+                schema_name.parse().unwrap(),
                 r#"{"key3":"valid_avd_design_key","key1":"eos_config_key"}"#,
                 &destination,
                 REGISTRY,
             )
             .expect("publication");
             assert!(result.published);
-            assert!(result.validation.errors.is_empty());
+            assert_eq!(result.validation.errors, vec![]);
             assert_eq!(result.validation.warnings.len(), 1);
             assert!(matches!(
                 &result.validation.warnings[0].issue,
