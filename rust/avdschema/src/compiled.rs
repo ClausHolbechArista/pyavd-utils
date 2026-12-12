@@ -397,7 +397,7 @@ pub enum SchemaDiagnostic {
     /// An active indexed list has an unusable primary-key declaration.
     InvalidPrimaryKey {
         /// Schema path of the indexed list.
-        schema_path: Vec<String>,
+        schema_path: SchemaPath,
         /// Declared primary-key field name.
         primary_key: String,
         /// Structured reason the primary key cannot be used.
@@ -475,7 +475,7 @@ impl std::fmt::Display for SchemaDiagnostic {
             } => write!(
                 f,
                 "Invalid primary key '{primary_key}' on indexed list '{}': {error}",
-                schema_path.join("/")
+                schema_path
             ),
         }
     }
@@ -839,7 +839,7 @@ impl<'a> Compiler<'a> {
     fn validate_primary_key(
         &self,
         schema: &ListSchema,
-        schema_path: &[String],
+        schema_path: &SchemaPath,
     ) -> Result<(), CompileError> {
         let Some(primary_key) = schema.primary_key.as_ref() else {
             return Ok(());
@@ -855,13 +855,13 @@ impl<'a> Compiler<'a> {
         let item = schema
             .items
             .ok_or_else(|| SchemaDiagnostic::InvalidPrimaryKey {
-                schema_path: schema_path.to_vec(),
+                schema_path: schema_path.clone(),
                 primary_key: primary_key.clone(),
                 error: PrimaryKeyError::MissingItems,
             })?;
         let SchemaId::Dict(index) = item else {
             return Err(SchemaDiagnostic::InvalidPrimaryKey {
-                schema_path: schema_path.to_vec(),
+                schema_path: schema_path.clone(),
                 primary_key: primary_key.clone(),
                 error: PrimaryKeyError::ItemsNotDict {
                     found: compiled_schema_type(item),
@@ -874,18 +874,18 @@ impl<'a> Compiler<'a> {
             .dicts
             .get(usize::try_from(index).unwrap_or(usize::MAX))
             .ok_or_else(|| SchemaDiagnostic::StructuralCycle {
-                schema_path: schema_path.to_vec(),
+                schema_path: schema_path.clone(),
             })?;
         let field = item_schema.keys.get(primary_key).copied().ok_or_else(|| {
             SchemaDiagnostic::InvalidPrimaryKey {
-                schema_path: schema_path.to_vec(),
+                schema_path: schema_path.clone(),
                 primary_key: primary_key.clone(),
                 error: PrimaryKeyError::MissingField,
             }
         })?;
         if matches!(field, SchemaId::List(_) | SchemaId::Dict(_)) {
             return Err(SchemaDiagnostic::InvalidPrimaryKey {
-                schema_path: schema_path.to_vec(),
+                schema_path: schema_path.clone(),
                 primary_key: primary_key.clone(),
                 error: PrimaryKeyError::FieldNotScalar {
                     found: compiled_schema_type(field),

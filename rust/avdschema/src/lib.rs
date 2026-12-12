@@ -94,6 +94,7 @@ pub use self::compiled::CompileError;
 pub use self::compiled::PrimaryKeyError;
 pub use self::compiled::SchemaDiagnostic;
 pub use self::compiled::SchemaDiagnostics;
+pub use self::compiled::SchemaId;
 #[cfg(feature = "generation")]
 pub use self::generation::DocumentationGenerationError;
 #[cfg(feature = "generation")]
@@ -106,6 +107,7 @@ pub use self::generation::generate_markdown_documentation;
 pub use self::generation::generate_python_models;
 #[cfg(feature = "generation")]
 pub use self::generation::generate_schema_explorer_rows;
+#[cfg(feature = "generation")]
 pub use self::generation::FieldId;
 #[cfg(feature = "generation")]
 pub use self::generation::FieldRelation;
@@ -129,8 +131,6 @@ pub use self::generation::SlotId;
 pub use self::generation::build_nominal_model_ir;
 #[cfg(feature = "generation")]
 pub use self::generation::build_nominal_model_ir_with_reused_schemas;
-#[cfg(feature = "generation")]
-pub use self::generation::generate_python_models_projection;
 #[cfg(feature = "generation")]
 pub use self::generation::nominal_model_ir_json;
 #[cfg(feature = "generation")]
